@@ -112,6 +112,7 @@ customElements.define(
 class VerticalStackInCard extends HTMLElement {
   constructor() {
     super();
+    this._styledCards = new WeakSet();
   }
 
   get updateComplete() {
@@ -129,6 +130,7 @@ class VerticalStackInCard extends HTMLElement {
     }
     this._config = config;
     this._refCards = [];
+    this._styledCards = new WeakSet();
     this.renderCard();
   }
 
@@ -141,11 +143,7 @@ class VerticalStackInCard extends HTMLElement {
 
     // Style cards
     this._refCards.forEach((card) => {
-      if (card.updateComplete) {
-        card.updateComplete.then(() => this._styleCard(card));
-      } else {
-        this._styleCard(card);
-      }
+      this._scheduleStyleCard(card);
     });
 
     // Create the card
@@ -154,6 +152,11 @@ class VerticalStackInCard extends HTMLElement {
     card.header = config.title;
     card.style.overflow = 'visible';
     cardContent.style.display = 'flex';
+    cardContent.style.setProperty('--ha-card-border-width', '0px');
+    cardContent.style.setProperty('--ha-card-box-shadow', 'none');
+    cardContent.style.setProperty('--ha-card-background', 'transparent');
+    cardContent.style.setProperty('--ha-card-backdrop-filter', 'none');
+    cardContent.style.setProperty('--ha-card-border-radius', '0px');
     // height: 100% is only appropriate for horizontal stacks, where the card
     // should fill the grid-allocated row height. For vertical stacks, height
     // must be content-driven (auto) — otherwise child cards that also set
@@ -222,12 +225,36 @@ class VerticalStackInCard extends HTMLElement {
     if (this._refCards) {
       this._refCards.forEach((card) => {
         card.hass = hass;
+        if (!this._styledCards.has(card)) {
+          this._scheduleStyleCard(card);
+        }
       });
+    }
+  }
+
+  _scheduleStyleCard(card) {
+    const apply = () => {
+      if (this._styleCard(card) || this._hass) {
+        this._styledCards.add(card);
+      }
+    };
+    const runAfterUpdate = () => {
+      if (card.updateComplete) {
+        card.updateComplete.then(apply);
+      } else {
+        apply();
+      }
+    };
+    if (card.localName && !customElements.get(card.localName)) {
+      customElements.whenDefined(card.localName).then(runAfterUpdate);
+    } else {
+      runAfterUpdate();
     }
   }
 
   _styleCard(element) {
     const config = this._config;
+    let styled = false;
     if (element.shadowRoot) {
       if (element.shadowRoot.querySelector('ha-card')) {
         let ele = element.shadowRoot.querySelector('ha-card');
@@ -238,18 +265,21 @@ class VerticalStackInCard extends HTMLElement {
             ele.style.setProperty(key, value),
           );
         }
+        styled = true;
       } else {
         let searchEles = element.shadowRoot.getElementById('root');
         if (!searchEles) {
           searchEles = element.shadowRoot.getElementById('card');
         }
-        if (!searchEles) return;
+        if (!searchEles) return false;
         searchEles = searchEles.childNodes;
         for (let i = 0; i < searchEles.length; i++) {
           if (searchEles[i].style) {
             searchEles[i].style.margin = '0px';
           }
-          this._styleCard(searchEles[i]);
+          if (this._styleCard(searchEles[i])) {
+            styled = true;
+          }
         }
       }
     } else {
@@ -266,15 +296,19 @@ class VerticalStackInCard extends HTMLElement {
             ele.style.setProperty(key, value),
           );
         }
+        styled = true;
       }
       let searchEles = element.childNodes;
       for (let i = 0; i < searchEles.length; i++) {
         if (searchEles[i] && searchEles[i].style) {
           searchEles[i].style.margin = '0px';
         }
-        this._styleCard(searchEles[i]);
+        if (this._styleCard(searchEles[i])) {
+          styled = true;
+        }
       }
     }
+    return styled;
   }
 
   _computeCardSize(card) {
